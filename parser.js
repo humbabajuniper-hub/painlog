@@ -35,7 +35,8 @@
     missed: ['missed', 'miss', 'skipped', 'forgot'],
     late: ['late'],
     impact: ['impact', 'impacts'],
-    also: ['also', 'plus']
+    also: ['also', 'plus'],
+    had: ['had', 'got', 'received']
   };
 
   var STOPWORDS = ('i im ive id me my mine and or but so then now just really very ' +
@@ -222,7 +223,7 @@
       side: [], location: [], feel: [], symptoms: [],
       acuteMeds: [], otherMeds: [], nonDrug: [], relivionMinutes: null,
       efficacy: '', triggers: [], missedMeds: [], lateMeds: [],
-      missedAppts: [], apptsNone: false, noClass: false,
+      missedAppts: [], apptsNone: false, noClass: false, procedures: [],
       impact: '', note: '', negated: [],
       isUpdate: false, isContinue: false, command: null, commandArg: '',
       happenedAt: null, timeNote: '', unrecognized: [], empty: false,
@@ -393,6 +394,7 @@
       if (LEADS.late.indexOf(t) >= 0) return { mode: 'late', len: 1 };
       if (LEADS.impact.indexOf(t) >= 0) return { mode: 'impact', len: 1 };
       if (LEADS.also.indexOf(t) >= 0) return { mode: 'also', len: 1 };
+      if (LEADS.had.indexOf(t) >= 0 && matchesAnyAtSkip(idx + 1, ['procedure'])) return { mode: 'had', len: 1 };
       if (t === 'pain' || t === 'update' || t === 'helped') return { mode: null, len: 0 };
       return undefined;
     };
@@ -402,6 +404,12 @@
         if (matchAt(toks, used, idx, matchers[m]) > 0) return true;
       }
       return false;
+    }
+    function matchesAnyAtSkip(idx, cats) {
+      // allow "had a nerve block", "got my botox"
+      var j = idx;
+      while (j < toks.length && ['a', 'an', 'my', 'the', 'another', 'new'].indexOf(toks[j]) >= 0) j++;
+      return matchesAnyAt(j, cats);
     }
     function negatedBefore(idx, windowSize) {
       for (var b = idx - 1; b >= Math.max(0, idx - windowSize); b--) {
@@ -511,6 +519,14 @@
           }
           if (asAlt) { mt = asAlt; endIdx = matchAt(toks, used, x, asAlt); cat = asAlt.category; }
         }
+        if (cat === 'procedure' && mode !== 'had') continue;
+        if (mode === 'had' && cat !== 'procedure') {
+          var procAlt = null;
+          for (var mp = 0; mp < matchers.length; mp++) {
+            if (matchers[mp].category === 'procedure' && matchAt(toks, used, x, matchers[mp]) > 0) { procAlt = matchers[mp]; break; }
+          }
+          if (procAlt) { mt = procAlt; endIdx = matchAt(toks, used, x, procAlt); cat = 'procedure'; }
+        }
         if (cat === 'trigger' && (mode === 'missed' || mode === 'late' || mode === 'took') && mode !== 'because') continue;
         if (cat === 'impact' && mode !== 'impact' && (mt.term === 'None' || mt.term === 'Reduced' || mode === 'missed')) continue;
         best = mt; bestEnd = endIdx; break;
@@ -532,7 +548,7 @@
         for (var uu = x; uu < bestEnd; uu++) used[uu] = true;
 
         if (neg && cat2 !== 'side') {
-          out.negated.push((neg === 'planned' ? 'planned: ' : 'not: ') + best.term);
+          addUnique(out.negated, (neg === 'planned' ? 'planned: ' : 'not: ') + best.term);
           if (cat2 === 'acute' || cat2 === 'asneeded' || cat2 === 'nondrug') { findDose(x, bestEnd); findMinutes(bestEnd); }
           x = bestEnd - 1; continue;
         }
@@ -550,7 +566,8 @@
         } else if (cat2 === 'daily') {
           // daily med mentioned outside missed/late with no as-needed alternative: note only
           addUnique(out.negated, 'mentioned: ' + best.term);
-        } else if (cat2 === 'side') { addUnique(out.side, best.term); }
+        } else if (cat2 === 'procedure') { addUnique(out.procedures, best.term); }
+        else if (cat2 === 'side') { addUnique(out.side, best.term); }
         else if (cat2 === 'location') { addUnique(out.location, best.term); }
         else if (cat2 === 'feel') { addUnique(out.feel, best.term); }
         else if (cat2 === 'symptom') { addUnique(out.symptoms, best.term); }
@@ -639,7 +656,7 @@
         !out.nonDrug.length && !out.efficacy && !out.missedMeds.length && !out.lateMeds.length &&
         !out.missedAppts.length && !out.apptsNone && !out.noClass && !out.symptoms.length &&
         !out.location.length && !out.side.length && !out.feel.length && !out.triggers.length &&
-        !out.impact && !out.kind && !out.isContinue && toks.filter(function (t2) { return STOPWORDS.indexOf(t2) < 0; }).length < 2) {
+        !out.impact && !out.kind && !out.isContinue && !out.procedures.length && toks.filter(function (t2) { return STOPWORDS.indexOf(t2) < 0; }).length < 2) {
       out.empty = true;
     }
 
@@ -653,7 +670,8 @@
       because: out.triggers.length > 0,
       missed: !!(out.missedMeds.length || out.lateMeds.length || out.missedAppts.length || out.apptsNone),
       impact: !!out.impact,
-      note: !!out.note
+      note: !!out.note,
+      had: out.procedures.length > 0
     };
     return out;
   }

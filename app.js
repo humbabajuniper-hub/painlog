@@ -36,11 +36,12 @@
     { key: 'helped', lead: 'helped a lot · some · a little', hint: 'or "didn\'t help", "made it worse"' },
     { key: 'because', lead: 'because', hint: '+ triggers: class, screen, car ride, stress, bad sleep…' },
     { key: 'missed', lead: 'missed · late', hint: '+ a daily med or an appointment, or "missed none"' },
+    { key: 'had', lead: 'had · got', hint: '+ Botox, RFA or nerve block, to log a procedure (fills in the Treatments tab)' },
     { key: 'impact', lead: 'impact', hint: '+ how it affected you (optional): couldn\'t study, in bed…' },
     { key: 'note', lead: 'note', hint: '+ anything else, saved word for word. Say it last.' }
   ];
   var UPDATE_KEYS = ['pain', 'helped', 'took', 'note'];
-  var CHECK_KEYS = ['pain', 'kind', 'where', 'took', 'helped', 'because', 'missed', 'impact', 'note'];
+  var CHECK_KEYS = ['pain', 'kind', 'where', 'took', 'helped', 'because', 'missed', 'had', 'impact', 'note'];
 
   function renderPrompts(got) {
     got = got || {};
@@ -205,6 +206,7 @@
     add('Treatments', (p.nonDrug || []).map(function (t) { return t.name + (t.minutes ? ' (' + t.minutes + ' min)' : ''); }).join(', '));
     add('Helped?', p.efficacy); add('Because', p.triggers);
     add('Missed', [].concat(p.missedMeds || [], p.missedAppts || [], p.apptsNone ? ['none'] : []));
+    add('Procedure', p.procedures);
     add('Late', p.lateMeds); add('No class', p.noClass ? 'yes' : ''); add('Impact', p.impact);
     add('When', p.timeNote); add('Note', p.note);
     add('Not / planned', p.negated);
