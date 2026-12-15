@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="robots" content="noindex">
+<title>Pain log</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #0b0b0d; --panel: #141417; --line: #24242a; --text: #c9c4bc; --dim: #8a857e;
+    --faint: #5c5852; --accent: #8fa6b8; --ok: #8fb39a; --warn: #c2a27a; --bad: #c08a8a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh;
+    padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 190px); }
+  button { font: inherit; color: inherit; }
+  .top { display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; }
+  .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 14px; font-size: 16px; }
+  .chip.on { border-color: var(--accent); color: #dfe6ec; }
+  .status { margin-left: auto; font-size: 14px; color: var(--dim); text-align: right; }
+  .iconbtn { background: none; border: 0; color: var(--dim); font-size: 22px; padding: 6px 8px; }
+  h2 { font-size: 15px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 8px 0; }
+  .prompts { list-style: none; margin: 0; padding: 0; }
+  .prompts li { display: grid; grid-template-columns: 26px 1fr; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .prompts li:last-child { border-bottom: 0; }
+  .prompts .mark { color: var(--faint); font-size: 18px; }
+  .prompts li.got .mark { color: var(--ok); }
+  .prompts li.got .lead { color: var(--ok); }
+  .lead { font-weight: 700; color: #e4ddd3; }
+  .hint { color: var(--dim); font-size: 16px; }
+  .tips { color: var(--dim); font-size: 15px; margin-top: 8px; line-height: 1.6; }
+  .tips b { color: var(--text); }
+  .transcript { min-height: 48px; font-size: 20px; color: #e4ddd3; white-space: pre-wrap; }
+  .transcript .interim { color: var(--dim); }
+  .result .row { display: flex; gap: 8px; padding: 3px 0; font-size: 17px; }
+  .result .k { color: var(--dim); min-width: 112px; }
+  .result .v { color: #e4ddd3; }
+  .actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .btn { background: #1d1d22; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; font-size: 18px; }
+  .btn.primary { border-color: var(--accent); }
+  .btn.small { padding: 8px 12px; font-size: 15px; }
+  .muted { color: var(--dim); font-size: 15px; }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .appt { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .appt:last-child { border-bottom: 0; }
+  .appt .t { color: var(--dim); font-size: 15px; min-width: 72px; }
+  .appt .n { flex: 1; }
+  .micbar { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 16px calc(env(safe-area-inset-bottom) + 18px);
+    background: linear-gradient(to top, var(--bg) 70%, rgba(11,11,13,0)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .mic { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--accent); background: #15191d;
+    display: grid; place-items: center; }
+  .mic svg { width: 54px; height: 54px; fill: #b9c7d2; }
+  .mic.live { border-color: var(--ok); background: #142019; animation: pulse 1.6s ease-in-out infinite; }
+  .mic.live svg { fill: #b7d3bf; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(143,179,154,.25); } 50% { box-shadow: 0 0 0 16px rgba(143,179,154,0); } }
+  .miclabel { color: var(--dim); font-size: 16px; }
+  input, select, textarea { width: 100%; background: #0f0f12; color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px; font: inherit; margin: 6px 0 12px; }
+  label { color: var(--dim); font-size: 15px; }
+  .hidden { display: none !important; }
+  .teach { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .teach .w { font-size: 19px; color: #e4ddd3; }
+  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; margin: 4px 4px 0 0; font-size: 16px; background: #18181c; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<!-- Main screen -->
+<section id="main">
+  <div class="top">
+    <button class="chip" id="modeNew">New</button>
+    <button class="chip" id="modeUpdate">Update</button>
+    <button class="chip" id="modeCheck">Daily check</button>
+    <div class="status" id="status"></div>
+    <button class="iconbtn" id="openTeach" aria-label="Teach me">✎</button>
+    <button class="iconbtn" id="openSettings" aria-label="Settings">⚙</button>
+  </div>
+
+  <div id="checkBox" class="hidden">
+    <h2>Today's appointments</h2>
+    <div class="card" id="apptList"></div>
+  </div>
+
+  <div id="resultBox" class="hidden">
+    <h2 id="resultTitle">Saved</h2>
+    <div class="card result" id="result"></div>
+  </div>
+
+  <h2>Say what you can, in any order</h2>
+  <div class="card">
+    <ul class="prompts" id="prompts"></ul>
+    <div class="tips" id="tips"></div>
+  </div>
+
+  <h2 id="heardTitle" class="hidden">Heard</h2>
+  <div class="card hidden" id="heardCard"><div class="transcript" id="transcript"></div></div>
+</section>
+
+<!-- Teach screen -->
+<section id="teachScreen" class="hidden">
+  <div class="top"><button class="btn small" id="closeTeach">← Back</button><div class="status">Teach me</div></div>
+  <p class="muted">Words the app didn't recognize. Tap one and pick what it meant. It will understand it from now on, and fix your past entries too.</p>
+  <div class="card" id="teachList"><span class="muted">Loading…</span></div>
+  <div class="card hidden" id="teachPick"></div>
+</section>
+
+<!-- Settings screen -->
+<section id="settingsScreen" class="hidden">
+  <div class="top"><button class="btn small" id="closeSettings">← Back</button><div class="status">Settings</div></div>
+  <label for="setUrl">Script web app URL (ends in /exec)</label>
+  <input id="setUrl" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+  <label for="setToken">App token (from the App settings tab)</label>
+  <input id="setToken" autocomplete="off">
+  <label><input type="checkbox" id="setAuto" style="width:auto;margin-right:8px">Start listening as soon as the app opens</label>
+  <div class="actions">
+    <button class="btn primary" id="saveSettings">Save and test</button>
+  </div>
+  <p id="settingsMsg" class="muted"></p>
+</section>
+
+<div class="micbar" id="micbar">
+  <button class="mic" id="mic" aria-label="Talk">
+    <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+  </button>
+  <div class="miclabel" id="micLabel">Tap to talk</div>
+</div>
+
+<script src="parser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
