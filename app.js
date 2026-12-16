@@ -1,4 +1,4 @@
-/* Pain log phone app. Talks to the Apps Script backend; works offline with a queue. */
+/* Pain log phone app: tap buttons, optional voice fill-in, offline queue. */
 (function () {
   'use strict';
 
@@ -9,10 +9,12 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
 
-  var settings = LS.get('settings', { url: '', token: '', autoStart: true });
+  var settings = LS.get('settings', { url: '', token: '' });
   var config = LS.get('config', { vocab: [], dictionary: [], appointments: [], lastEntry: null, day: '' });
   var queue = LS.get('queue', []);
-  var lastLocal = LS.get('last', null); // {clientId, loggedAt, transcript, mode}
+  var usage = LS.get('usage', {});
+  var HIDDEN_TERMS = ['Ice', 'Nap'];
+
   // one-time setup link: .../#setup=<base64 {url, token}>
   (function () {
     var m = location.hash.match(/setup=([A-Za-z0-9_\-=]+)/);
@@ -23,68 +25,264 @@
     } catch (e) { /* bad link */ }
     history.replaceState(null, '', location.pathname + location.search);
   })();
+
   var params = new URLSearchParams(location.search);
-  var uiMode = params.get('mode') === 'update' ? 'update' : params.get('mode') === 'check' ? 'check' : 'new';
+  var mode = params.get('mode') === 'update' ? 'update' : params.get('mode') === 'check' ? 'check' : 'new';
 
-  // ---------------- prompts ----------------
-  var PROMPTS = [
-    { key: 'pain', lead: 'pain', hint: '+ a number 0–10, or "no pain" for a pain-free day' },
-    { key: 'kind', lead: 'migraine', hint: 'or "headache"' },
-    { key: 'where', lead: 'left · right · both · front', hint: 'plus where (behind eye, temple, back of head…) and how it feels (throbbing, pressure…)' },
-    { key: 'also', lead: 'also', hint: '+ other symptoms: nausea, light sensitive, dizzy…' },
-    { key: 'took', lead: 'took · used', hint: '+ what and how much: "Aleve, 2 pills", "Relivion 20 minutes", ice, nap' },
-    { key: 'helped', lead: 'helped a lot · some · a little', hint: 'or "didn\'t help", "made it worse"' },
-    { key: 'because', lead: 'because', hint: '+ triggers: class, screen, car ride, stress, bad sleep…' },
-    { key: 'missed', lead: 'missed · late', hint: '+ a daily med or an appointment, or "missed none"' },
-    { key: 'had', lead: 'had · got', hint: '+ Botox, RFA or nerve block, to log a procedure (fills in the Treatments tab)' },
-    { key: 'impact', lead: 'impact', hint: '+ how it affected you (optional): couldn\'t study, in bed…' },
-    { key: 'note', lead: 'note', hint: '+ anything else, saved word for word. Say it last.' }
-  ];
-  var UPDATE_KEYS = ['pain', 'helped', 'took', 'note'];
-  var CHECK_KEYS = ['pain', 'kind', 'where', 'took', 'helped', 'because', 'missed', 'had', 'impact', 'note'];
+  // ---------------- state ----------------
+  var state;
+  function resetState() {
+    state = {
+      pain: null, kind: '', helped: '',
+      took: [], side: [], location: [], feel: [], symptom: [], trigger: [], procedure: [], impact: [],
+      daily: {}, missedAppts: [], apptsNone: false, noClass: false,
+      when: 'now', whenTime: '', note: '', voice: ''
+    };
+    $('note').value = '';
+    $('whenTime').value = '';
+    $('heardCard').classList.add('hidden');
+    document.querySelectorAll('details').forEach(function (d) { d.open = false; });
+  }
 
-  function renderPrompts(got) {
-    got = got || {};
-    var keys = uiMode === 'update' ? UPDATE_KEYS : uiMode === 'check' ? CHECK_KEYS : PROMPTS.map(function (p) { return p.key; });
-    $('prompts').innerHTML = PROMPTS.filter(function (p) { return keys.indexOf(p.key) >= 0; }).map(function (p) {
-      var g = got[p.key];
-      return '<li class="' + (g ? 'got' : '') + '"><span class="mark">' + (g ? '✓' : '○') + '</span>' +
-        '<span><span class="lead">' + esc(p.lead) + '</span> <span class="hint">' + esc(p.hint) + '</span></span></li>';
+  function vocabOf(cats) {
+    return (config.vocab || []).filter(function (v) { return cats.indexOf(v.category) >= 0 && HIDDEN_TERMS.indexOf(v.term) < 0; });
+  }
+  function sortByUse(list) {
+    return list.map(function (v, i) { return { v: v, i: i }; }).sort(function (a, b) {
+      return (usage[b.v.term] || 0) - (usage[a.v.term] || 0) || a.i - b.i;
+    }).map(function (x) { return x.v; });
+  }
+  function catOf(term) {
+    var v = (config.vocab || []).filter(function (x) { return x.term === term && ['acute', 'asneeded', 'nondrug'].indexOf(x.category) >= 0; })[0];
+    return v ? v.category : '';
+  }
+
+  // ---------------- rendering ----------------
+  function chipsHtml(items, selected, attr) {
+    return items.map(function (t) {
+      var on = selected.indexOf(t) >= 0;
+      return '<button class="chip' + (on ? ' sel' : '') + '" data-' + attr + '="' + esc(t) + '">' + (on ? '✓ ' : '') + esc(t) + '</button>';
     }).join('');
-    var tips;
-    if (uiMode === 'update') tips = 'Example: <b>"pain 3, helped some"</b>. This attaches to your last entry.';
-    else if (uiMode === 'check') tips = 'Pain-free day: <b>"no pain"</b>. Made every appointment: <b>"missed none"</b>. Classes cancelled: <b>"no class today"</b>.';
-    else tips = 'Quick: <b>"pain 8, took Aleve"</b>.<br>Start with <b>update</b> for a follow-up · <b>continue</b> adds to the last entry · ' +
-      '<b>yesterday</b> / <b>started at 3</b> for timing · <b>no class today</b> · <b>ignore</b> + event name stops asking about it.';
-    $('tips').innerHTML = tips;
   }
+  function render() {
+    // pain
+    var ph = '';
+    for (var n = 0; n <= 10; n++) {
+      ph += '<button class="' + (n === 0 ? 'zero ' : '') + (state.pain === n ? 'sel' : '') + '" data-pain="' + n + '">' + (n === 0 ? 'No<br>pain' : n) + '</button>';
+    }
+    $('pain').innerHTML = ph;
+    $('painTitle').textContent = mode === 'update' ? 'Pain now' : mode === 'check' ? 'Worst pain today' : 'Pain right now';
 
-  function setMode(m) {
-    uiMode = m;
-    ['New', 'Update', 'Check'].forEach(function (n) { $('mode' + n).classList.toggle('on', m === n.toLowerCase()); });
-    $('checkBox').classList.toggle('hidden', m !== 'check');
-    if (m === 'check') renderAppointments();
-    renderPrompts();
+    $('helped').innerHTML = chipsHtml(['A lot', 'Some', 'A little', 'No', 'Worse'], [state.helped], 'helped');
+    $('kind').innerHTML = chipsHtml(['Migraine', 'Head pain'], [state.kind], 'kind');
+    $('took').innerHTML = chipsHtml(sortByUse(vocabOf(['acute', 'asneeded', 'nondrug'])).map(function (v) { return v.term; }), state.took, 'took') ||
+      '<span class="muted">Connect the app (⚙) to load your list.</span>';
+
+    ['side', 'location', 'feel', 'symptom', 'trigger', 'procedure', 'impact'].forEach(function (cat) {
+      var items = vocabOf([cat]);
+      if (cat !== 'side' && cat !== 'procedure') items = sortByUse(items);
+      $(cat).innerHTML = chipsHtml(items.map(function (v) { return v.term; }), state[cat], 'multi-' + cat);
+    });
+
+    $('daily').innerHTML = vocabOf(['daily']).map(function (v) {
+      var s = state.daily[v.term] || '';
+      return '<button class="chip ' + s + '" data-daily="' + esc(v.term) + '">' + esc(v.term) + (s ? '<span class="tag">' + s + '</span>' : '') + '</button>';
+    }).join('');
+
+    var apptHtml = renderAppts();
+    $('appts').innerHTML = apptHtml;
+    $('checkAppts').innerHTML = apptHtml;
+
+    $('when').innerHTML = [['now', 'Now'], ['earlier', 'Earlier today'], ['yesterday', 'Yesterday']].map(function (w) {
+      return '<button class="chip' + (state.when === w[0] ? ' sel' : '') + '" data-when="' + w[0] + '">' + w[1] + '</button>';
+    }).join('');
+    $('whenTimeBox').classList.toggle('hidden', state.when === 'now');
+
+    // which sections show
+    ['New', 'Update', 'Check'].forEach(function (n) { $('tab' + n).classList.toggle('on', mode === n.toLowerCase()); });
+    $('helpedBox').classList.toggle('hidden', mode !== 'update');
+    $('newBox').classList.toggle('hidden', mode !== 'new');
+    $('checkBox').classList.toggle('hidden', mode !== 'check');
+    ['dWhere', 'dAlso', 'dBecause', 'dDaily', 'dAppts', 'dProc', 'dImpact', 'dWhen'].forEach(function (id) {
+      $(id).classList.toggle('hidden', mode === 'update' || (mode === 'check' && id === 'dAppts'));
+    });
+
+    // counts on collapsed sections
+    setCount('dWhere', state.side.length + state.location.length + state.feel.length);
+    setCount('dAlso', state.symptom.length);
+    setCount('dBecause', state.trigger.length);
+    setCount('dDaily', Object.keys(state.daily).length);
+    setCount('dAppts', state.missedAppts.length + (state.apptsNone ? 1 : 0) + (state.noClass ? 1 : 0));
+    setCount('dProc', state.procedure.length);
+    setCount('dImpact', state.impact.length);
+    setCount('dWhen', state.when === 'now' ? 0 : 1);
+    setCount('dNote', state.note.trim() ? 1 : 0);
+
+    $('save').disabled = !hasContent();
   }
+  function setCount(id, n) { $(id).querySelector('.count').textContent = n ? '· ' + n + ' selected' : ''; }
 
-  function renderAppointments() {
+  function renderAppts() {
     var list = config.appointments || [];
-    if (!list.length) { $('apptList').innerHTML = '<span class="muted">No appointments today.</span>'; return; }
-    $('apptList').innerHTML = list.map(function (a, i) {
-      return '<div class="appt"><span class="t">' + esc(a.time || '') + '</span><span class="n">' + esc(a.title) +
-        '</span><button class="btn small" data-ignore="' + i + '">Ignore from now on</button></div>';
-    }).join('') + '<p class="muted">Missed any? Say <b>"missed"</b> and the name, or <b>"missed none"</b>.</p>';
+    var h = '';
+    if (!list.length) h += '<div class="muted">No appointments today.</div>';
+    list.forEach(function (a, i) {
+      var missed = state.missedAppts.indexOf(a.title) >= 0;
+      h += '<div class="appt"><span class="t">' + esc(a.time || '') + '</span><span class="n">' + esc(a.title) + '</span>' +
+        '<button class="chip' + (missed ? ' missed' : '') + '" data-appt="' + i + '">' + (missed ? 'Missed' : 'Missed?') + '</button></div>' +
+        '<div style="text-align:right"><button class="link" data-ignore="' + i + '">Never ask about this one</button></div>';
+    });
+    h += '<div class="chips" style="margin-top:10px">' +
+      (list.length ? '<button class="chip' + (state.apptsNone ? ' sel' : '') + '" data-apptsnone="1">' + (state.apptsNone ? '✓ ' : '') + 'Made them all</button>' : '') +
+      '<button class="chip' + (state.noClass ? ' sel' : '') + '" data-noclass="1">' + (state.noClass ? '✓ ' : '') + 'No class today</button></div>';
+    return h;
   }
-  $('apptList').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-ignore]');
+
+  function hasContent() {
+    var s = state;
+    if (mode === 'update') return s.pain !== null || !!s.helped || !!s.note.trim();
+    return s.pain !== null || s.kind || s.took.length || s.side.length || s.location.length || s.feel.length ||
+      s.symptom.length || s.trigger.length || s.procedure.length || s.impact.length || Object.keys(s.daily).length ||
+      s.missedAppts.length || s.apptsNone || s.noClass || !!s.note.trim();
+  }
+
+  // ---------------- taps ----------------
+  function toggle(arr, v) { var i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
     if (!b) return;
-    var a = config.appointments[Number(b.getAttribute('data-ignore'))];
-    if (!a) return;
-    enqueue({ action: 'ignore', seriesId: a.seriesId, title: a.title });
-    config.appointments = config.appointments.filter(function (x) { return x !== a; });
-    LS.set('config', config);
-    renderAppointments();
+    var d = b.dataset;
+    if (d.pain !== undefined) { var p = Number(d.pain); state.pain = state.pain === p ? null : p; }
+    else if (d.helped !== undefined) state.helped = state.helped === d.helped ? '' : d.helped;
+    else if (d.kind !== undefined) state.kind = state.kind === d.kind ? '' : d.kind;
+    else if (d.took !== undefined) toggle(state.took, d.took);
+    else if (d.daily !== undefined) {
+      var cur = state.daily[d.daily];
+      if (!cur) state.daily[d.daily] = 'missed';
+      else if (cur === 'missed') state.daily[d.daily] = 'late';
+      else delete state.daily[d.daily];
+    }
+    else if (d.appt !== undefined) { var a = config.appointments[Number(d.appt)]; if (a) { toggle(state.missedAppts, a.title); if (state.missedAppts.length) state.apptsNone = false; } }
+    else if (d.apptsnone !== undefined) { state.apptsNone = !state.apptsNone; if (state.apptsNone) state.missedAppts = []; }
+    else if (d.noclass !== undefined) state.noClass = !state.noClass;
+    else if (d.ignore !== undefined) {
+      var ig = config.appointments[Number(d.ignore)];
+      if (ig && confirm('Stop asking about "' + ig.title + '" from now on?')) {
+        enqueue({ action: 'ignore', seriesId: ig.seriesId, title: ig.title });
+        config.appointments = config.appointments.filter(function (x) { return x !== ig; });
+        state.missedAppts = state.missedAppts.filter(function (t) { return t !== ig.title; });
+        LS.set('config', config);
+      }
+    }
+    else if (d.when !== undefined) state.when = d.when;
+    else {
+      var multi = Object.keys(d).filter(function (k) { return k.indexOf('multi') === 0; })[0];
+      if (!multi) return;
+      var cat = multi.replace(/^multi/, '');
+      cat = cat.charAt(0).toLowerCase() + cat.slice(1);
+      toggle(state[cat], d[multi]);
+    }
+    render();
   });
+  $('note').addEventListener('input', function () { state.note = $('note').value; $('save').disabled = !hasContent(); setCount('dNote', state.note.trim() ? 1 : 0); });
+  $('whenTime').addEventListener('input', function () { state.whenTime = $('whenTime').value; });
+
+  // ---------------- building the entry ----------------
+  function happenedAt() {
+    if (state.when === 'now') return null;
+    var d = new Date();
+    if (state.when === 'yesterday') d.setDate(d.getDate() - 1);
+    var t = state.whenTime || (state.when === 'yesterday' ? '12:00' : '');
+    if (!t) return state.when === 'earlier' ? null : d.toISOString();
+    var hm = t.split(':');
+    d.setHours(Number(hm[0]), Number(hm[1] || 0), 0, 0);
+    return d.toISOString();
+  }
+  function buildParsed() {
+    var s = state;
+    var took = s.took.slice();
+    var p = {
+      parserVersion: 'tap-1', source: s.voice ? 'tap+voice' : 'tap',
+      pain: s.pain, painRange: '', painFree: s.pain === 0, kind: mode === 'update' ? '' : s.kind,
+      side: s.side.slice(), location: s.location.slice(), feel: s.feel.slice(), symptoms: s.symptom.slice(),
+      acuteMeds: took.filter(function (t) { return catOf(t) === 'acute'; }).map(function (t) { return { name: t, amount: '1 dose' }; }),
+      otherMeds: took.filter(function (t) { return catOf(t) === 'asneeded'; }).map(function (t) { return { name: t, amount: '1 dose' }; }),
+      nonDrug: took.filter(function (t) { return catOf(t) === 'nondrug'; }).map(function (t) { return { name: t, minutes: null }; }),
+      relivionMinutes: null,
+      efficacy: s.helped, triggers: s.trigger.slice(),
+      missedMeds: Object.keys(s.daily).filter(function (k) { return s.daily[k] === 'missed'; }),
+      lateMeds: Object.keys(s.daily).filter(function (k) { return s.daily[k] === 'late'; }),
+      missedAppts: s.missedAppts.slice(), apptsNone: s.apptsNone, noClass: s.noClass,
+      procedures: s.procedure.slice(), impact: s.impact.join('; '), note: s.note.trim(), negated: [],
+      isUpdate: mode === 'update', isContinue: false, command: null, commandArg: '',
+      happenedAt: happenedAt(), timeNote: s.when === 'yesterday' ? 'yesterday' : s.when === 'earlier' ? 'earlier today' + (s.whenTime ? ' ' + s.whenTime : '') : '',
+      unrecognized: [], empty: false
+    };
+    return p;
+  }
+  function summary(p) {
+    var parts = [];
+    if (p.pain !== null) parts.push(p.painFree ? 'no pain' : 'pain ' + p.pain);
+    if (p.kind) parts.push(p.kind.toLowerCase());
+    if (p.efficacy) parts.push('helped: ' + p.efficacy.toLowerCase());
+    [].concat(p.acuteMeds, p.otherMeds).forEach(function (m) { parts.push(m.name + ' (1 dose)'); });
+    p.nonDrug.forEach(function (t) { parts.push(t.name); });
+    if (p.side.length) parts.push(p.side.join('/'));
+    if (p.location.length) parts.push(p.location.join(', '));
+    if (p.feel.length) parts.push(p.feel.join(', '));
+    if (p.symptoms.length) parts.push('also ' + p.symptoms.join(', '));
+    if (p.triggers.length) parts.push('because ' + p.triggers.join(', '));
+    if (p.missedMeds.length) parts.push('missed ' + p.missedMeds.join(', '));
+    if (p.lateMeds.length) parts.push('late ' + p.lateMeds.join(', '));
+    if (p.missedAppts.length) parts.push('missed ' + p.missedAppts.join(', '));
+    if (p.apptsNone) parts.push('made all appointments');
+    if (p.noClass) parts.push('no class today');
+    if (p.procedures.length) parts.push('had ' + p.procedures.join(', '));
+    if (p.impact) parts.push('impact ' + p.impact);
+    if (p.timeNote) parts.push(p.timeNote);
+    if (p.note) parts.push('note: ' + p.note);
+    return parts.join('; ');
+  }
+  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+  var lastSavedId = null;
+  $('save').addEventListener('click', function () {
+    if (!hasContent()) return;
+    var p = buildParsed();
+    var sum = summary(p);
+    var transcript = 'Tapped: ' + sum + (state.voice ? ' | Voice: ' + state.voice : '');
+    var entry = { clientId: newId(), transcript: transcript, parsed: p, loggedAt: new Date().toISOString(), mode: mode };
+    [].concat(state.took, state.trigger, state.symptom, state.location, state.feel, state.impact).forEach(function (t) { usage[t] = (usage[t] || 0) + 1; });
+    LS.set('usage', usage);
+    lastSavedId = entry.clientId;
+    showToast(navigator.onLine ? 'Saving…' : 'Saved on phone · will send when online', sum, entry.clientId);
+    enqueue({ action: 'log', entry: entry });
+    var wasMode = mode;
+    resetState();
+    if (wasMode !== 'new') mode = 'new';
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  function showToast(title, body, clientId) {
+    var t = $('toast');
+    t.classList.remove('hidden');
+    t.innerHTML = '<div class="ttl" id="toastTitle">' + esc(title) + '</div>' + (body ? '<div class="sum">' + esc(body) + '</div>' : '') +
+      (clientId ? '<div class="actions"><button class="btn" id="undoBtn">Undo</button></div>' : '');
+    var u = $('undoBtn');
+    if (u) u.onclick = function () {
+      queue = queue.filter(function (q) { return !(q.action === 'log' && q.entry.clientId === clientId); });
+      LS.set('queue', queue);
+      enqueue({ action: 'undo', clientId: clientId });
+      showToast('Undone', 'That entry is marked removed. Nothing was deleted.', null);
+    };
+  }
+  function onSaved(clientId, res) {
+    if (clientId !== lastSavedId || !$('toastTitle')) return;
+    var t = 'Saved ' + res.entryId + (res.kind === 'Update' && res.updates ? ' (update to ' + res.updates + ')' : '');
+    if (res.reminder) t += ' · reminder in 1 hour';
+    $('toastTitle').textContent = t;
+  }
 
   // ---------------- network + queue ----------------
   function api(body) {
@@ -96,7 +294,6 @@
   }
   function enqueue(item) {
     item.queuedAt = new Date().toISOString();
-    // a newer version of the same entry replaces the older queued one
     if (item.action === 'log') queue = queue.filter(function (q) { return !(q.action === 'log' && q.entry.clientId === item.entry.clientId); });
     queue.push(item);
     LS.set('queue', queue);
@@ -124,7 +321,6 @@
   }
   window.addEventListener('online', function () { renderStatus(); flush(); loadConfig(); });
   window.addEventListener('offline', function () { renderStatus(); });
-
   function renderStatus(err) {
     var parts = [];
     if (!navigator.onLine) parts.push('<span class="warn">Offline</span>');
@@ -132,298 +328,175 @@
     if (err) parts.push('<span class="bad">' + esc(err) + '</span>');
     $('status').innerHTML = parts.join('<br>');
   }
-
   function loadConfig() {
-    if (!settings.url || !settings.token || !navigator.onLine) return Promise.resolve();
+    if (!settings.url || !settings.token || !navigator.onLine) return Promise.resolve(false);
     var url = settings.url + (settings.url.indexOf('?') >= 0 ? '&' : '?') + 'action=config&token=' + encodeURIComponent(settings.token);
     return fetch(url, { redirect: 'follow' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (!j.ok) { renderStatus(j.error); return; }
+      if (!j.ok) { renderStatus(j.error); return false; }
       config = { vocab: j.vocab, dictionary: j.dictionary, appointments: j.appointments, lastEntry: j.lastEntry, day: j.day };
       LS.set('config', config);
-      if (uiMode === 'check') renderAppointments();
-    }).catch(function () { /* keep cached */ });
+      render();
+      return true;
+    }).catch(function () { return false; });
   }
 
-  // ---------------- parsing + saving ----------------
-  function parseOpts() {
-    return { vocab: config.vocab, dictionary: config.dictionary, appointments: config.appointments, now: new Date() };
-  }
-  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-
-  var lastSaved = null; // {clientId}
-  function submit(text) {
-    var parsed = PainParser.parse(text, parseOpts());
-    if (parsed.empty) { showMessage('Didn\'t catch anything to log', 'Nothing was saved. Tap the mic and try again.'); return; }
-    if (parsed.command === 'ignore') {
-      enqueue({ action: 'ignore', title: parsed.commandArg });
-      showMessage('Ignoring "' + parsed.commandArg + '"', 'Events with that in the title won\'t be asked about anymore. You can turn this off in the Ignored events tab.');
-      return;
-    }
-    var entry;
-    var now = new Date();
-    if (parsed.isContinue && lastLocal && (now - new Date(lastLocal.loggedAt)) < 10 * 60000) {
-      var rest = text.replace(/^\s*(and\s+)?continue[\s,.:]*/i, '');
-      var merged = lastLocal.transcript + ' ' + rest;
-      var reparsed = PainParser.parse(merged, parseOpts());
-      entry = { clientId: lastLocal.clientId, transcript: merged, parsed: reparsed, loggedAt: lastLocal.loggedAt, mode: lastLocal.mode };
-      parsed = reparsed;
-    } else {
-      var mode = (parsed.isUpdate || uiMode === 'update') ? 'update' : uiMode === 'check' ? 'check' : 'new';
-      entry = { clientId: newId(), transcript: text, parsed: parsed, loggedAt: now.toISOString(), mode: mode };
-    }
-    lastLocal = { clientId: entry.clientId, loggedAt: entry.loggedAt, transcript: entry.transcript, mode: entry.mode };
-    LS.set('last', lastLocal);
-    lastSaved = { clientId: entry.clientId };
-    showResult(entry, null);
-    enqueue({ action: 'log', entry: entry });
-    if (uiMode === 'update') setMode('new');
-  }
-
-  function onSaved(clientId, res) {
-    if (lastSaved && lastSaved.clientId === clientId) {
-      var t = 'Saved ' + res.entryId + (res.kind === 'Update' && res.updates ? ' (update to ' + res.updates + ')' : '');
-      if (res.reminder) t += ' · reminder in 1 hour';
-      $('resultTitle').textContent = t;
-    }
-  }
-
-  function showMessage(title, body) {
-    $('resultBox').classList.remove('hidden');
-    $('resultTitle').textContent = title;
-    $('result').innerHTML = '<div class="muted">' + esc(body) + '</div>';
-  }
-
-  function showResult(entry, res) {
-    var p = entry.parsed;
-    var rows = [];
-    function add(k, v) { if (v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)) rows.push([k, Array.isArray(v) ? v.join(', ') : v]); }
-    function meds(l) { return (l || []).map(function (m) { return m.name + (m.amount ? ' (' + m.amount + ')' : ''); }).join(', '); }
-    add('Kind', entry.mode === 'update' ? 'Update to last entry' : entry.mode === 'check' ? 'Daily check' : '');
-    add('Pain', p.painFree ? '0 (pain-free)' : (p.pain !== null ? p.pain + (p.painRange ? ' (' + p.painRange + ')' : '') : ''));
-    add('Type', p.kind);
-    add('Side', p.side); add('Where', p.location); add('Feels', p.feel); add('Also', p.symptoms);
-    add('Pain meds', meds(p.acuteMeds)); add('Other meds', meds(p.otherMeds));
-    add('Treatments', (p.nonDrug || []).map(function (t) { return t.name + (t.minutes ? ' (' + t.minutes + ' min)' : ''); }).join(', '));
-    add('Helped?', p.efficacy); add('Because', p.triggers);
-    add('Missed', [].concat(p.missedMeds || [], p.missedAppts || [], p.apptsNone ? ['none'] : []));
-    add('Procedure', p.procedures);
-    add('Late', p.lateMeds); add('No class', p.noClass ? 'yes' : ''); add('Impact', p.impact);
-    add('When', p.timeNote); add('Note', p.note);
-    add('Not / planned', p.negated);
-    var html = rows.map(function (r) { return '<div class="row"><span class="k">' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) + '</span></div>'; }).join('');
-    if (p.unrecognized && p.unrecognized.length) {
-      html += '<div class="row"><span class="k">Didn\'t know</span><span class="v warn">' + esc(p.unrecognized.join(', ')) + '</span></div>';
-    }
-    html += '<div class="actions"><button class="btn" id="undoBtn">Undo</button>' +
-      (p.unrecognized && p.unrecognized.length ? '<button class="btn" id="teachNow">Teach these</button>' : '') + '</div>';
-    $('resultBox').classList.remove('hidden');
-    $('resultTitle').textContent = navigator.onLine ? 'Saving…' : 'Saved on phone · will send when online';
-    $('result').innerHTML = html;
-    $('undoBtn').onclick = function () {
-      var id = entry.clientId;
-      var wasQueued = queue.some(function (q) { return q.action === 'log' && q.entry.clientId === id; });
-      if (wasQueued) { queue = queue.filter(function (q) { return !(q.action === 'log' && q.entry.clientId === id); }); LS.set('queue', queue); }
-      enqueue({ action: 'undo', clientId: id });
-      if (lastLocal && lastLocal.clientId === id) { lastLocal = null; LS.set('last', null); }
-      showMessage('Undone', 'That entry is marked removed. Nothing was deleted.');
-    };
-    var tn = $('teachNow'); if (tn) tn.onclick = openTeach;
-    renderPrompts(p.prompts);
-  }
-
-  // ---------------- speech ----------------
+  // ---------------- optional voice: fills in the buttons ----------------
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var rec = null, listening = false, committed = '', sessionFinals = [], interim = '', silenceTimer = null,
-      lastResultAt = 0, startedAt = 0, userStopped = false, autoAttempt = false;
-  var SILENCE_MS = 2600;
-
-  function currentText() { return (committed + ' ' + sessionFinals.join(' ')).replace(/\s+/g, ' ').trim(); }
-
-  function startListening() {
-    if (!SR) { $('micLabel').textContent = 'Voice input isn\'t available in this browser. Use Chrome.'; return; }
-    if (listening) return;
-    committed = ''; sessionFinals = []; interim = ''; userStopped = false;
-    startedAt = Date.now(); lastResultAt = 0;
-    $('resultBox').classList.add('hidden');
-    $('heardTitle').classList.remove('hidden'); $('heardCard').classList.remove('hidden');
-    renderTranscript(); renderPrompts();
-    openSession();
-  }
-  function openSession() {
-    rec = new SR();
-    rec.lang = 'en-US';
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.onstart = function () { listening = true; autoAttempt = false; setMic(true); };
+  var rec = null, listening = false, finals = [], interim = '', silenceTimer = null, lastResultAt = 0, startedAt = 0;
+  function heardText() { return finals.join(' ').replace(/\s+/g, ' ').trim(); }
+  function startVoice() {
+    if (!SR) { showToast('Voice isn\'t available here', 'Open the app in Chrome to use the mic.', null); return; }
+    finals = []; interim = ''; startedAt = Date.now(); lastResultAt = 0;
+    $('heardCard').classList.remove('hidden'); renderHeard();
+    rec = new SR(); rec.lang = 'en-US'; rec.continuous = true; rec.interimResults = true;
+    rec.onstart = function () { listening = true; $('mic').classList.add('live'); };
     rec.onresult = function (ev) {
       lastResultAt = Date.now();
-      var finals = [], intr = '';
+      var f = [], intr = '';
       for (var i = 0; i < ev.results.length; i++) {
         var t = ev.results[i][0].transcript.trim();
         if (ev.results[i].isFinal) {
-          // some Android versions repeat earlier text in later results
-          var prev = finals.length ? finals[finals.length - 1] : '';
-          if (prev && t.toLowerCase().indexOf(prev.toLowerCase()) === 0) finals[finals.length - 1] = t;
-          else if (!prev || prev.toLowerCase().indexOf(t.toLowerCase()) !== 0) finals.push(t);
+          var prev = f.length ? f[f.length - 1] : '';
+          if (prev && t.toLowerCase().indexOf(prev.toLowerCase()) === 0) f[f.length - 1] = t;
+          else if (!prev || prev.toLowerCase().indexOf(t.toLowerCase()) !== 0) f.push(t);
         } else intr += ' ' + t;
       }
-      sessionFinals = finals; interim = intr.trim();
-      renderTranscript();
-      var live = PainParser.parse(currentText() + ' ' + interim, parseOpts());
-      renderPrompts(live.prompts);
-      resetSilence();
+      finals = f; interim = intr.trim(); renderHeard(); armSilence();
     };
     rec.onerror = function (ev) {
-      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-        userStopped = true;
-        if (autoAttempt) { autoAttempt = false; setTimeout(function () { setMic(false); $('heardCard').classList.add('hidden'); $('heardTitle').classList.add('hidden'); }, 0); return; }
-        $('micLabel').textContent = 'Microphone blocked. Allow it in Chrome site settings, then tap again.';
-      } else if (ev.error === 'network') {
-        userStopped = true;
-        $('micLabel').textContent = 'Voice needs a connection. Your typed or saved entries still work offline.';
-      }
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') showToast('Microphone blocked', 'Allow it in Chrome site settings, then try again.', null);
+      else if (ev.error === 'network') showToast('Voice needs a connection', 'You can still tap everything in.', null);
     };
     rec.onend = function () {
-      var text = currentText();
-      var quietFor = Date.now() - (lastResultAt || startedAt);
-      if (!userStopped && quietFor < SILENCE_MS && Date.now() - startedAt < 120000) {
-        // Android ends sessions early; keep listening until a real pause
-        committed = text; sessionFinals = [];
-        try { openSession(); return; } catch (e) { /* fall through */ }
-      }
-      listening = false; setMic(false); clearTimeout(silenceTimer);
-      if (!text && interim) text = interim;
-      interim = '';
-      renderTranscript();
-      if (text) submit(text);
-      else if (!userStopped) showMessage('Didn\'t hear anything', 'Tap the mic and try again.');
+      listening = false; $('mic').classList.remove('live'); clearTimeout(silenceTimer);
+      var text = heardText() || interim; interim = ''; renderHeard();
+      if (text) applyVoice(text); else $('heardCard').classList.add('hidden');
     };
-    try { rec.start(); } catch (e) { setMic(false); }
-    resetSilence();
+    try { rec.start(); } catch (e) { $('mic').classList.remove('live'); }
+    armSilence();
   }
-  function resetSilence() {
+  function armSilence() {
     clearTimeout(silenceTimer);
     silenceTimer = setTimeout(function () {
       if (!listening) return;
-      if (!lastResultAt && Date.now() - startedAt < 8000) { resetSilence(); return; } // give time to start talking
-      stopListening(false);
-    }, lastResultAt ? SILENCE_MS : 8000);
+      if (!lastResultAt && Date.now() - startedAt < 8000) { armSilence(); return; }
+      try { rec.stop(); } catch (e) { /* ignore */ }
+    }, lastResultAt ? 2600 : 8000);
   }
-  function stopListening(byUser) {
-    if (byUser) userStopped = false; // tapping stop still saves what was said
-    userStopped = userStopped || false;
-    clearTimeout(silenceTimer);
-    lastResultAt = 0; startedAt = 0; // prevents auto-restart in onend
-    try { rec && rec.stop(); } catch (e) { /* ignore */ }
-  }
-  function setMic(on) {
-    $('mic').classList.toggle('live', on);
-    $('micLabel').textContent = on ? 'Listening… pause when you\'re done' : 'Tap to talk';
-  }
-  function renderTranscript() {
-    $('transcript').innerHTML = esc(currentText()) + (interim ? ' <span class="interim">' + esc(interim) + '</span>' : '');
-  }
-  $('mic').addEventListener('click', function () { autoAttempt = false; if (listening) stopListening(true); else startListening(); });
+  function renderHeard() { $('heard').innerHTML = esc(heardText()) + (interim ? ' <span class="interim">' + esc(interim) + '</span>' : ''); }
+  $('mic').addEventListener('click', function () { if (listening) { try { rec.stop(); } catch (e) { /* ignore */ } } else startVoice(); });
 
-  // ---------------- teach ----------------
-  var teachItems = [];
-  function openTeach() {
-    show('teachScreen');
-    $('teachPick').classList.add('hidden');
-    $('teachList').innerHTML = '<span class="muted">Loading…</span>';
-    api({ action: 'teachList' }).then(function (r) {
-      teachItems = r.items || [];
-      if (!teachItems.length) { $('teachList').innerHTML = '<span class="muted">Nothing to teach right now.</span>'; return; }
-      $('teachList').innerHTML = teachItems.map(function (t, i) {
-        return '<div class="teach"><div class="w">"' + esc(t.heard) + '"</div><div class="muted">heard ' + t.count + ' time' + (t.count > 1 ? 's' : '') +
-          '</div><button class="btn small" data-teach="' + i + '">What did it mean?</button></div>';
-      }).join('');
-    }, function (e) { $('teachList').innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; });
+  function addAll(arr, items) { (items || []).forEach(function (x) { if (arr.indexOf(x) < 0) arr.push(x); }); }
+  function applyVoice(text) {
+    var p = PainParser.parse(text, { vocab: config.vocab, dictionary: config.dictionary, appointments: config.appointments, now: new Date() });
+    state.voice = (state.voice ? state.voice + ' ' : '') + text;
+    if (p.isUpdate || (p.efficacy && mode !== 'check')) mode = p.isUpdate ? 'update' : mode;
+    if (p.pain !== null) state.pain = p.pain;
+    if (p.kind) state.kind = p.kind;
+    if (p.efficacy) state.helped = p.efficacy;
+    addAll(state.took, [].concat(p.acuteMeds, p.otherMeds, p.nonDrug).map(function (m) { return m.name; }).filter(function (t) { return HIDDEN_TERMS.indexOf(t) < 0; }));
+    addAll(state.side, p.side); addAll(state.location, p.location); addAll(state.feel, p.feel);
+    addAll(state.symptom, p.symptoms); addAll(state.trigger, p.triggers); addAll(state.procedure, p.procedures);
+    p.missedMeds.forEach(function (m) { state.daily[m] = 'missed'; });
+    p.lateMeds.forEach(function (m) { state.daily[m] = 'late'; });
+    addAll(state.missedAppts, p.missedAppts.filter(function (t) { return t !== 'class'; }));
+    if (p.apptsNone) state.apptsNone = true;
+    if (p.noClass) state.noClass = true;
+    var impactTerms = vocabOf(['impact']).map(function (v) { return v.term; });
+    var extraNote = [];
+    (p.impact ? p.impact.split('; ') : []).forEach(function (i) { if (impactTerms.indexOf(i) >= 0) addAll(state.impact, [i]); else extraNote.push('impact: ' + i); });
+    if (p.timeNote === 'yesterday' || p.timeNote === 'last night') state.when = 'yesterday';
+    else if (p.timeNote) state.when = 'earlier';
+    if (p.happenedAt && state.when !== 'now') {
+      var d = new Date(p.happenedAt);
+      state.whenTime = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      $('whenTime').value = state.whenTime;
+    }
+    if (p.note) extraNote.push(p.note);
+    if (p.unrecognized.length) extraNote.push('(heard: ' + p.unrecognized.join(', ') + ')');
+    if (extraNote.length) { state.note = (state.note ? state.note + ' ' : '') + extraNote.join(' '); $('note').value = state.note; }
+    // open the sections that got something
+    if (state.side.length || state.location.length || state.feel.length) $('dWhere').open = true;
+    if (state.symptom.length) $('dAlso').open = true;
+    if (state.trigger.length) $('dBecause').open = true;
+    if (Object.keys(state.daily).length) $('dDaily').open = true;
+    if (state.missedAppts.length || state.noClass || state.apptsNone) $('dAppts').open = true;
+    if (state.procedure.length) $('dProc').open = true;
+    if (state.impact.length) $('dImpact').open = true;
+    if (state.when !== 'now') $('dWhen').open = true;
+    if (state.note) $('dNote').open = true;
+    render();
+    $('heard').innerHTML = esc(text) + '<div class="muted" style="margin-top:6px">Filled in below. Check it, then tap Save.</div>';
   }
-  var CAT_NAMES = { acute: 'Pain pills', asneeded: 'Other as-needed meds', daily: 'Daily meds', nondrug: 'Treatments',
-    side: 'Side', location: 'Where', feel: 'How it feels', symptom: 'Symptoms', trigger: 'Triggers', impact: 'Impact' };
-  $('teachList').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-teach]'); if (!b) return;
-    var item = teachItems[Number(b.getAttribute('data-teach'))];
-    var groups = {};
-    (config.vocab || []).forEach(function (v) { (groups[v.category] = groups[v.category] || []).push(v.term); });
-    var html = '<div class="w">"' + esc(item.heard) + '" means…</div>';
-    Object.keys(CAT_NAMES).forEach(function (c) {
-      if (!groups[c]) return;
-      html += '<h2>' + CAT_NAMES[c] + '</h2>' + groups[c].map(function (t) { return '<button class="pill" data-means="' + esc(t) + '">' + esc(t) + '</button>'; }).join('');
-    });
-    html += '<div class="actions"><button class="btn" data-means="(skip)">Not important, stop showing it</button></div>';
-    $('teachPick').innerHTML = html;
-    $('teachPick').classList.remove('hidden');
-    $('teachPick').dataset.heard = item.heard;
-    $('teachPick').scrollIntoView({ behavior: 'smooth' });
-  });
-  $('teachPick').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-means]'); if (!b) return;
-    var heard = $('teachPick').dataset.heard, means = b.getAttribute('data-means');
-    $('teachPick').innerHTML = '<span class="muted">Saving…</span>';
-    api({ action: 'teach', heard: heard, means: means }).then(function () {
-      if (means !== '(skip)') {
-        config.dictionary = (config.dictionary || []).concat([{ heard: heard, means: means }]);
-        LS.set('config', config);
-        return api({ action: 'entriesWithPhrase', phrase: heard }).then(function (r) {
-          (r.items || []).forEach(function (it) {
-            var p = PainParser.parse(it.transcript, { vocab: config.vocab, dictionary: config.dictionary, appointments: [], now: new Date(it.loggedAt) });
-            var old = it.parsed || {};
-            // appointments from that day aren't known now; keep what was matched before
-            p.missedAppts = (old.missedAppts || []).concat(p.missedAppts.filter(function (x) { return (old.missedAppts || []).indexOf(x) < 0 && x !== 'class'; }));
-            p.apptsNone = p.apptsNone || !!old.apptsNone;
-            if (old.happenedAt && !p.happenedAt) p.happenedAt = old.happenedAt;
-            enqueue({ action: 'log', entry: { clientId: it.clientId, transcript: it.transcript, parsed: p, loggedAt: it.loggedAt, mode: it.mode } });
-          });
-          return (r.items || []).length;
-        });
-      }
-      return 0;
-    }).then(function (n) {
-      $('teachPick').innerHTML = '<span class="muted">Got it.' + (n ? ' Fixed ' + n + ' past entr' + (n > 1 ? 'ies' : 'y') + '.' : '') + '</span>';
-      openTeach();
-    }, function (err) { $('teachPick').innerHTML = '<span class="bad">' + esc(err.message) + '</span>'; });
-  });
 
-  // ---------------- settings ----------------
-  function openSettings() {
-    show('settingsScreen');
-    $('setUrl').value = settings.url || ''; $('setToken').value = settings.token || ''; $('setAuto').checked = settings.autoStart !== false;
+  // ---------------- settings + teach ----------------
+  function show(id) {
+    $('main').classList.toggle('hidden', id !== 'main');
+    $('settingsScreen').classList.toggle('hidden', id !== 'settings');
+    $('bar').classList.toggle('hidden', id !== 'main');
   }
+  $('openSettings').onclick = function () {
+    show('settings');
+    $('setUrl').value = settings.url || ''; $('setToken').value = settings.token || '';
+  };
+  $('closeSettings').onclick = function () { show('main'); };
   $('saveSettings').onclick = function () {
-    settings = { url: $('setUrl').value.trim(), token: $('setToken').value.trim(), autoStart: $('setAuto').checked };
+    settings = { url: $('setUrl').value.trim(), token: $('setToken').value.trim() };
     LS.set('settings', settings);
     $('settingsMsg').textContent = 'Testing…';
-    loadConfig().then(function () {
-      $('settingsMsg').textContent = config.vocab && config.vocab.length ? 'Connected. ' + config.vocab.length + ' words loaded.' : 'Could not connect. Check the URL and token.';
+    loadConfig().then(function (ok) {
+      $('settingsMsg').textContent = ok ? 'Connected. ' + config.vocab.length + ' words loaded.' : 'Could not connect. Check the URL and token.';
       flush();
     });
   };
-
-  function show(id) {
-    ['main', 'teachScreen', 'settingsScreen'].forEach(function (s) { $(s).classList.toggle('hidden', s !== id); });
-    $('micbar').classList.toggle('hidden', id !== 'main');
+  var teachItems = [];
+  var CAT_NAMES = { acute: 'Pain meds', asneeded: 'Other as-needed meds', daily: 'Daily meds', nondrug: 'Treatments', side: 'Side',
+    location: 'Where', feel: 'How it feels', symptom: 'Symptoms', trigger: 'Triggers', procedure: 'Procedures', impact: 'Impact' };
+  $('loadTeach').onclick = loadTeach;
+  function loadTeach() {
+    $('teachList').innerHTML = '<span class="muted">Loading…</span>';
+    api({ action: 'teachList' }).then(function (r) {
+      teachItems = r.items || [];
+      $('teachList').innerHTML = teachItems.length ? teachItems.map(function (t, i) {
+        return '<div class="teach">"' + esc(t.heard) + '" <span class="muted">×' + t.count + '</span> <button class="btn" data-teach="' + i + '">What did it mean?</button></div>';
+      }).join('') : '<span class="muted">Nothing to teach.</span>';
+    }, function (e) { $('teachList').innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; });
   }
-  $('openTeach').onclick = openTeach;
-  $('openSettings').onclick = openSettings;
-  $('closeTeach').onclick = function () { show('main'); };
-  $('closeSettings').onclick = function () { show('main'); };
-  $('modeNew').onclick = function () { setMode('new'); };
-  $('modeUpdate').onclick = function () { setMode('update'); };
-  $('modeCheck').onclick = function () { setMode('check'); loadConfig(); };
+  $('teachList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-teach]'); if (!b) return;
+    e.stopPropagation();
+    var item = teachItems[Number(b.dataset.teach)];
+    var groups = {};
+    (config.vocab || []).forEach(function (v) { (groups[v.category] = groups[v.category] || []).push(v.term); });
+    var h = '<div>"' + esc(item.heard) + '" means…</div>';
+    Object.keys(CAT_NAMES).forEach(function (c) {
+      if (groups[c]) h += '<div class="sub">' + CAT_NAMES[c] + '</div>' + groups[c].map(function (t) { return '<button class="pill" data-means="' + esc(t) + '">' + esc(t) + '</button>'; }).join('');
+    });
+    h += '<div class="actions"><button class="btn" data-means="(skip)">Not important</button></div>';
+    $('teachPick').innerHTML = h; $('teachPick').dataset.heard = item.heard; $('teachPick').classList.remove('hidden');
+  }, true);
+  $('teachPick').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-means]'); if (!b) return;
+    e.stopPropagation();
+    var heard = $('teachPick').dataset.heard, means = b.dataset.means;
+    api({ action: 'teach', heard: heard, means: means }).then(function () {
+      if (means !== '(skip)') { config.dictionary = (config.dictionary || []).concat([{ heard: heard, means: means }]); LS.set('config', config); }
+      $('teachPick').classList.add('hidden'); loadTeach();
+    }, function (err) { $('teachPick').innerHTML = '<span class="bad">' + esc(err.message) + '</span>'; });
+  }, true);
 
-  window.__painlog = { submit: submit, setMode: setMode }; // used by tests
+  // ---------------- tabs + start ----------------
+  $('tabNew').onclick = function () { mode = 'new'; render(); };
+  $('tabUpdate').onclick = function () { mode = 'update'; render(); };
+  $('tabCheck').onclick = function () { mode = 'check'; render(); loadConfig(); };
 
-  // ---------------- start ----------------
+  window.__painlog = { state: function () { return state; }, setMode: function (m) { mode = m; render(); }, applyVoice: function (t) { applyVoice(t); } };
+
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
-  setMode(uiMode);
+  resetState();
+  render();
   renderStatus();
-  if (!settings.url || !settings.token) { openSettings(); return; }
+  if (!settings.url || !settings.token) { $('openSettings').onclick(); return; }
   flush();
   loadConfig();
-  if (settings.autoStart !== false) {
-    setTimeout(function () { autoAttempt = true; try { startListening(); } catch (e) { setMic(false); } }, 400);
-  }
 })();

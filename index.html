@@ -11,125 +11,156 @@
 <style>
   :root {
     --bg: #0b0b0d; --panel: #141417; --line: #24242a; --text: #c9c4bc; --dim: #8a857e;
-    --faint: #5c5852; --accent: #8fa6b8; --ok: #8fb39a; --warn: #c2a27a; --bad: #c08a8a;
+    --faint: #5c5852; --accent: #8fa6b8; --sel: #22313b; --selb: #8fa6b8; --ok: #8fb39a;
+    --warn: #c2a27a; --bad: #c08a8a;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text); }
   body { font: 18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh;
-    padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 190px); }
-  button { font: inherit; color: inherit; }
-  .top { display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; }
-  .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 14px; font-size: 16px; }
-  .chip.on { border-color: var(--accent); color: #dfe6ec; }
-  .status { margin-left: auto; font-size: 14px; color: var(--dim); text-align: right; }
-  .iconbtn { background: none; border: 0; color: var(--dim); font-size: 22px; padding: 6px 8px; }
-  h2 { font-size: 15px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 8px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 8px 0; }
-  .prompts { list-style: none; margin: 0; padding: 0; }
-  .prompts li { display: grid; grid-template-columns: 26px 1fr; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--line); }
-  .prompts li:last-child { border-bottom: 0; }
-  .prompts .mark { color: var(--faint); font-size: 18px; }
-  .prompts li.got .mark { color: var(--ok); }
-  .prompts li.got .lead { color: var(--ok); }
-  .lead { font-weight: 700; color: #e4ddd3; }
-  .hint { color: var(--dim); font-size: 16px; }
-  .tips { color: var(--dim); font-size: 15px; margin-top: 8px; line-height: 1.6; }
-  .tips b { color: var(--text); }
-  .transcript { min-height: 48px; font-size: 20px; color: #e4ddd3; white-space: pre-wrap; }
-  .transcript .interim { color: var(--dim); }
-  .result .row { display: flex; gap: 8px; padding: 3px 0; font-size: 17px; }
-  .result .k { color: var(--dim); min-width: 112px; }
-  .result .v { color: #e4ddd3; }
-  .actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-  .btn { background: #1d1d22; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; font-size: 18px; }
-  .btn.primary { border-color: var(--accent); }
-  .btn.small { padding: 8px 12px; font-size: 15px; }
-  .muted { color: var(--dim); font-size: 15px; }
-  .warn { color: var(--warn); }
-  .bad { color: var(--bad); }
-  .appt { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    padding: env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 112px); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .top { display: flex; align-items: center; gap: 6px; padding: 12px 0 6px; flex-wrap: wrap; }
+  .tab { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 7px 14px; font-size: 16px; }
+  .tab.on { border-color: var(--accent); background: var(--sel); color: #e6edf2; }
+  .status { margin-left: auto; font-size: 13px; color: var(--dim); text-align: right; }
+  .iconbtn { background: none; border: 0; color: var(--dim); font-size: 22px; padding: 4px 6px; }
+  h2 { font-size: 14px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin: 18px 2px 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 8px 0; }
+  .pain { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  .pain button { height: 56px; border-radius: 12px; border: 1px solid var(--line); background: #1a1a1f; font-size: 22px; font-weight: 600; }
+  .pain button.zero { grid-column: span 1; font-size: 13px; font-weight: 600; line-height: 1.1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--line); background: #1a1a1f; border-radius: 12px; padding: 12px 14px; font-size: 17px; min-height: 48px; }
+  .sel { background: var(--sel) !important; border-color: var(--selb) !important; color: #eef3f6; }
+  .chip.missed { background: #2b2020 !important; border-color: var(--bad) !important; color: #f0dede; }
+  .chip.late { background: #2b2619 !important; border-color: var(--warn) !important; color: #f1e7d6; }
+  .chip .tag { font-size: 13px; margin-left: 6px; opacity: .85; }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; margin: 8px 0; }
+  summary { list-style: none; padding: 14px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: '▸'; margin-left: auto; color: var(--dim); }
+  details[open] summary::after { content: '▾'; }
+  summary .count { color: var(--accent); font-size: 14px; }
+  details .body { padding: 0 12px 14px; }
+  .sub { color: var(--dim); font-size: 14px; margin: 12px 2px 6px; }
+  .appt { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .appt:last-child { border-bottom: 0; }
-  .appt .t { color: var(--dim); font-size: 15px; min-width: 72px; }
-  .appt .n { flex: 1; }
-  .micbar { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 16px calc(env(safe-area-inset-bottom) + 18px);
-    background: linear-gradient(to top, var(--bg) 70%, rgba(11,11,13,0)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-  .mic { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--accent); background: #15191d;
-    display: grid; place-items: center; }
-  .mic svg { width: 54px; height: 54px; fill: #b9c7d2; }
+  .appt .t { color: var(--dim); font-size: 14px; min-width: 64px; }
+  .appt .n { flex: 1; font-size: 16px; }
+  .link { background: none; border: 0; color: var(--dim); font-size: 13px; text-decoration: underline; padding: 6px; }
+  textarea, input, select { width: 100%; background: #0f0f12; color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px; font: inherit; }
+  textarea { min-height: 84px; resize: vertical; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(env(safe-area-inset-bottom) + 12px);
+    background: linear-gradient(to top, var(--bg) 75%, rgba(11,11,13,0)); display: flex; gap: 10px; align-items: center; }
+  .save { flex: 1; height: 62px; border-radius: 16px; border: 1px solid var(--accent); background: #1b2731; font-size: 20px; font-weight: 600; color: #e6edf2; }
+  .save:disabled { opacity: .45; }
+  .mic { width: 62px; height: 62px; border-radius: 16px; border: 1px solid var(--line); background: #15171a; display: grid; place-items: center; }
+  .mic svg { width: 26px; height: 26px; fill: #9fb0bd; }
   .mic.live { border-color: var(--ok); background: #142019; animation: pulse 1.6s ease-in-out infinite; }
-  .mic.live svg { fill: #b7d3bf; }
-  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(143,179,154,.25); } 50% { box-shadow: 0 0 0 16px rgba(143,179,154,0); } }
-  .miclabel { color: var(--dim); font-size: 16px; }
-  input, select, textarea { width: 100%; background: #0f0f12; color: var(--text); border: 1px solid var(--line);
-    border-radius: 10px; padding: 12px; font: inherit; margin: 6px 0 12px; }
-  label { color: var(--dim); font-size: 15px; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(143,179,154,.25); } 50% { box-shadow: 0 0 0 12px rgba(143,179,154,0); } }
+  .toast { border-color: var(--ok); }
+  .toast .ttl { font-weight: 600; color: #dfeee3; }
+  .toast .sum { color: var(--dim); font-size: 15px; margin-top: 4px; }
+  .actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .btn { background: #1d1d22; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; font-size: 16px; }
+  .muted { color: var(--dim); font-size: 15px; }
+  .warn { color: var(--warn); } .bad { color: var(--bad); }
   .hidden { display: none !important; }
+  .heard { color: #e4ddd3; font-size: 17px; }
+  .heard .interim { color: var(--dim); }
+  label.row { display: flex; gap: 10px; align-items: center; color: var(--text); font-size: 16px; margin: 10px 0; }
+  label.row input { width: auto; }
   .teach { padding: 10px 0; border-bottom: 1px solid var(--line); }
-  .teach .w { font-size: 19px; color: #e4ddd3; }
-  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; margin: 4px 4px 0 0; font-size: 16px; background: #18181c; }
-  a { color: var(--accent); }
+  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; margin: 4px 4px 0 0; font-size: 15px; background: #18181c; }
 </style>
 </head>
 <body>
 
-<!-- Main screen -->
 <section id="main">
   <div class="top">
-    <button class="chip" id="modeNew">New</button>
-    <button class="chip" id="modeUpdate">Update</button>
-    <button class="chip" id="modeCheck">Daily check</button>
+    <button class="tab" id="tabNew">Log</button>
+    <button class="tab" id="tabUpdate">Did it help?</button>
+    <button class="tab" id="tabCheck">Daily check</button>
     <div class="status" id="status"></div>
-    <button class="iconbtn" id="openTeach" aria-label="Teach me">✎</button>
     <button class="iconbtn" id="openSettings" aria-label="Settings">⚙</button>
   </div>
 
+  <div class="card toast hidden" id="toast"></div>
+  <div class="card hidden" id="heardCard"><div class="muted">Heard</div><div class="heard" id="heard"></div></div>
+
+  <!-- shared: pain -->
+  <h2 id="painTitle">Pain right now</h2>
+  <div class="card"><div class="pain" id="pain"></div></div>
+
+  <!-- update only -->
+  <div id="helpedBox" class="hidden">
+    <h2>Did it help?</h2>
+    <div class="card"><div class="chips" id="helped"></div></div>
+  </div>
+
+  <!-- new only -->
+  <div id="newBox">
+    <h2>Type</h2>
+    <div class="card"><div class="chips" id="kind"></div></div>
+    <h2>Took or used <span class="muted" style="text-transform:none;letter-spacing:0">· one tap = one dose</span></h2>
+    <div class="card"><div class="chips" id="took"></div></div>
+  </div>
+
+  <!-- check only -->
   <div id="checkBox" class="hidden">
     <h2>Today's appointments</h2>
-    <div class="card" id="apptList"></div>
+    <div class="card" id="checkAppts"></div>
   </div>
 
-  <div id="resultBox" class="hidden">
-    <h2 id="resultTitle">Saved</h2>
-    <div class="card result" id="result"></div>
+  <div id="moreBox">
+    <h2>More detail <span class="muted" style="text-transform:none;letter-spacing:0">· optional</span></h2>
+    <details id="dWhere"><summary>Where and how it feels <span class="count"></span></summary><div class="body">
+      <div class="sub">Side</div><div class="chips" id="side"></div>
+      <div class="sub">Where</div><div class="chips" id="location"></div>
+      <div class="sub">How it feels</div><div class="chips" id="feel"></div>
+    </div></details>
+    <details id="dAlso"><summary>Other symptoms <span class="count"></span></summary><div class="body"><div class="chips" id="symptom"></div></div></details>
+    <details id="dBecause"><summary>Triggers <span class="count"></span></summary><div class="body"><div class="chips" id="trigger"></div></div></details>
+    <details id="dDaily"><summary>Daily meds missed or late <span class="count"></span></summary><div class="body">
+      <div class="muted">Tap once for missed, twice for late, three times to clear.</div>
+      <div class="chips" id="daily" style="margin-top:8px"></div>
+    </div></details>
+    <details id="dAppts"><summary>Missed appointments <span class="count"></span></summary><div class="body" id="appts"></div></details>
+    <details id="dProc"><summary>Procedure today <span class="count"></span></summary><div class="body">
+      <div class="muted">Fills in the Treatments tab.</div>
+      <div class="chips" id="procedure" style="margin-top:8px"></div>
+    </div></details>
+    <details id="dImpact"><summary>Impact <span class="count"></span></summary><div class="body"><div class="chips" id="impact"></div></div></details>
+    <details id="dWhen"><summary>When <span class="count"></span></summary><div class="body">
+      <div class="chips" id="when"></div>
+      <div id="whenTimeBox" class="hidden" style="margin-top:10px"><input type="time" id="whenTime"></div>
+    </div></details>
+    <details id="dNote"><summary>Note <span class="count"></span></summary><div class="body">
+      <textarea id="note" placeholder="Anything else. Your keyboard's mic works here too."></textarea>
+    </div></details>
   </div>
-
-  <h2>Say what you can, in any order</h2>
-  <div class="card">
-    <ul class="prompts" id="prompts"></ul>
-    <div class="tips" id="tips"></div>
-  </div>
-
-  <h2 id="heardTitle" class="hidden">Heard</h2>
-  <div class="card hidden" id="heardCard"><div class="transcript" id="transcript"></div></div>
 </section>
 
-<!-- Teach screen -->
-<section id="teachScreen" class="hidden">
-  <div class="top"><button class="btn small" id="closeTeach">← Back</button><div class="status">Teach me</div></div>
-  <p class="muted">Words the app didn't recognize. Tap one and pick what it meant. It will understand it from now on, and fix your past entries too.</p>
-  <div class="card" id="teachList"><span class="muted">Loading…</span></div>
+<section id="settingsScreen" class="hidden">
+  <div class="top"><button class="btn" id="closeSettings">← Back</button><div class="status">Settings</div></div>
+  <div class="sub">Script web app URL (ends in /exec)</div>
+  <input id="setUrl" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
+  <div class="sub">App token (from the App settings tab)</div>
+  <input id="setToken" autocomplete="off">
+  <div class="actions"><button class="btn" id="saveSettings">Save and test</button></div>
+  <p id="settingsMsg" class="muted"></p>
+  <h2>Voice words it didn't know</h2>
+  <p class="muted">Only matters if you use the mic. Tap a word and pick what it meant.</p>
+  <div class="card" id="teachList"><button class="btn" id="loadTeach">Show them</button></div>
   <div class="card hidden" id="teachPick"></div>
 </section>
 
-<!-- Settings screen -->
-<section id="settingsScreen" class="hidden">
-  <div class="top"><button class="btn small" id="closeSettings">← Back</button><div class="status">Settings</div></div>
-  <label for="setUrl">Script web app URL (ends in /exec)</label>
-  <input id="setUrl" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
-  <label for="setToken">App token (from the App settings tab)</label>
-  <input id="setToken" autocomplete="off">
-  <label><input type="checkbox" id="setAuto" style="width:auto;margin-right:8px">Start listening as soon as the app opens</label>
-  <div class="actions">
-    <button class="btn primary" id="saveSettings">Save and test</button>
-  </div>
-  <p id="settingsMsg" class="muted"></p>
-</section>
-
-<div class="micbar" id="micbar">
-  <button class="mic" id="mic" aria-label="Talk">
+<div class="bar" id="bar">
+  <button class="mic" id="mic" aria-label="Fill in by voice">
     <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
   </button>
-  <div class="miclabel" id="micLabel">Tap to talk</div>
+  <button class="save" id="save">Save</button>
 </div>
 
 <script src="parser.js"></script>
