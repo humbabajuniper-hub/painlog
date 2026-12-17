@@ -1,5 +1,5 @@
 // Keeps the app itself on the phone so it opens with no signal.
-var CACHE = 'painlog-v2';
+var CACHE = 'painlog-v3';
 var FILES = ['./', 'index.html', 'app.js', 'parser.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));

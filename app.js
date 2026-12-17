@@ -15,6 +15,43 @@
   var usage = LS.get('usage', {});
   var HIDDEN_TERMS = ['Ice', 'Nap'];
 
+  // ---------------- Adderall doses ----------------
+  function todayKey() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function localDoses() { var o = LS.get('doses', {}); return o.day === todayKey() ? o : { day: todayKey() }; }
+  function doseStatus(which) {
+    var l = localDoses()[which];
+    if (l) return l;
+    var s = (config.dosesToday || []).filter(function (d) { return d.which === which && new Date(d.time).toDateString() === new Date().toDateString(); })[0];
+    return s ? { time: s.time, id: s.clientId } : null;
+  }
+  function timeText(iso) { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function renderDoses() {
+    $('doses').innerHTML = [['afternoon', 'Afternoon'], ['morning', 'Morning']].map(function (w) {
+      var s = doseStatus(w[0]);
+      return '<button class="chip' + (s ? ' sel' : '') + '" data-dose="' + w[0] + '">' +
+        (s ? '✓ ' + w[1] + ' ' + esc(timeText(s.time)) : w[1] + ': tap when taken') + '</button>';
+    }).join('');
+  }
+  function logDose(which) {
+    if (doseStatus(which)) return;
+    var now = new Date();
+    var id = newId();
+    var p = {
+      parserVersion: 'tap-1', source: 'tap', pain: null, painRange: '', painFree: false, kind: '',
+      side: [], location: [], feel: [], symptoms: [], acuteMeds: [], otherMeds: [], nonDrug: [], relivionMinutes: null,
+      efficacy: '', triggers: [], missedMeds: [], lateMeds: [], missedAppts: [], apptsNone: false, noClass: false,
+      procedures: [], impact: '', note: '', negated: [], isUpdate: false, isContinue: false, command: null, commandArg: '',
+      happenedAt: null, timeNote: '', unrecognized: [], empty: false,
+      doses: [{ med: 'Amphetamine mix', which: which, time: now.toISOString() }]
+    };
+    var o = localDoses(); o[which] = { time: now.toISOString(), id: id }; LS.set('doses', o);
+    lastSavedId = id;
+    showToast(navigator.onLine ? 'Saving…' : 'Saved on phone · will send when online',
+      (which === 'morning' ? 'Morning' : 'Afternoon') + ' Adderall ' + timeText(now.toISOString()), id);
+    enqueue({ action: 'log', entry: { clientId: id, transcript: 'Tapped: ' + which + ' Adderall', parsed: p, loggedAt: now.toISOString(), mode: 'dose' } });
+    renderDoses();
+  }
+
   // one-time setup link: .../#setup=<base64 {url, token}>
   (function () {
     var m = location.hash.match(/setup=([A-Za-z0-9_\-=]+)/);
@@ -119,6 +156,8 @@
     setCount('dNote', state.note.trim() ? 1 : 0);
 
     $('save').disabled = !hasContent();
+    $('doseBox').classList.toggle('hidden', mode !== 'new');
+    renderDoses();
   }
   function setCount(id, n) { $(id).querySelector('.count').textContent = n ? '· ' + n + ' selected' : ''; }
 
@@ -152,6 +191,7 @@
     var b = e.target.closest('button');
     if (!b) return;
     var d = b.dataset;
+    if (d.dose !== undefined) { logDose(d.dose); return; }
     if (d.pain !== undefined) { var p = Number(d.pain); state.pain = state.pain === p ? null : p; }
     else if (d.helped !== undefined) state.helped = state.helped === d.helped ? '' : d.helped;
     else if (d.kind !== undefined) state.kind = state.kind === d.kind ? '' : d.kind;
@@ -274,6 +314,11 @@
       queue = queue.filter(function (q) { return !(q.action === 'log' && q.entry.clientId === clientId); });
       LS.set('queue', queue);
       enqueue({ action: 'undo', clientId: clientId });
+      var od = localDoses();
+      ['morning', 'afternoon'].forEach(function (w) { if (od[w] && od[w].id === clientId) delete od[w]; });
+      LS.set('doses', od);
+      config.dosesToday = (config.dosesToday || []).filter(function (x) { return x.clientId !== clientId; });
+      renderDoses();
       showToast('Undone', 'That entry is marked removed. Nothing was deleted.', null);
     };
   }
@@ -333,7 +378,9 @@
     var url = settings.url + (settings.url.indexOf('?') >= 0 ? '&' : '?') + 'action=config&token=' + encodeURIComponent(settings.token);
     return fetch(url, { redirect: 'follow' }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j.ok) { renderStatus(j.error); return false; }
-      config = { vocab: j.vocab, dictionary: j.dictionary, appointments: j.appointments, lastEntry: j.lastEntry, day: j.day };
+      config = { vocab: j.vocab, dictionary: j.dictionary, appointments: j.appointments, lastEntry: j.lastEntry, day: j.day, dosesToday: j.dosesToday || [] };
+      // the sheet is the record once nothing is waiting to send (covers doses logged or undone on the watch)
+      if (!queue.length) LS.set('doses', { day: todayKey() });
       LS.set('config', config);
       render();
       return true;
